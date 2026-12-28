@@ -14,6 +14,7 @@ import {
   Unsubscribe
 } from 'firebase/firestore';
 import { db, withErrorHandling } from '../lib/firebase';
+import { sanitizeExternalUrl } from '../lib/utils';
 import toast from 'react-hot-toast';
 
 export interface Task {
@@ -174,7 +175,11 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
             updateData.progress_description = progressData.progress_description;
           }
           if (progressData.progress_link) {
-            updateData.progress_link = progressData.progress_link;
+            const safeLink = sanitizeExternalUrl(progressData.progress_link);
+            if (!safeLink) {
+              throw new Error('Invalid progress link. Only http:// and https:// URLs are allowed.');
+            }
+            updateData.progress_link = safeLink;
           }
         }
 
@@ -197,10 +202,19 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     try {
       await withErrorHandling(async () => {
         const taskRef = doc(db, 'tasks', taskId);
+        let safeLink = '';
+        if (progressData.progress_link) {
+          const validated = sanitizeExternalUrl(progressData.progress_link);
+          if (!validated) {
+            throw new Error('Invalid progress link. Only http:// and https:// URLs are allowed.');
+          }
+          safeLink = validated;
+        }
         const updateData = {
+          status: progressData.progress_status,
           progress_status: progressData.progress_status,
           progress_description: progressData.progress_description || '',
-          progress_link: progressData.progress_link || '',
+          progress_link: safeLink,
           progress_updated_at: serverTimestamp(),
         };
 

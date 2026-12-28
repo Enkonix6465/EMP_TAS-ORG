@@ -20,16 +20,23 @@ import {
   connectFirestoreEmulator,
 } from "firebase/firestore";
 
-// Firebase configuration from environment variables
+// Firebase configuration from environment variables only (no hardcoded fallbacks)
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "AIzaSyC3LYpiaTwsM6VzPNjhq1972Gcki7Utd7s",
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "examportal-39e89.firebaseapp.com",
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "examportal-39e89",
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || "examportal-39e89.firebasestorage.app",
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "45780204594",
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || "1:45780204594:web:24c9b2ffaf6b0ad05f102b",
-  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || "G-KR98Y1EEK3",
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
 };
+
+// Emulator mode is opt-in and restricted to demo- projects to prevent live-project access
+const useEmulator = import.meta.env.VITE_USE_FIREBASE_EMULATOR === 'true';
+if (useEmulator && !firebaseConfig.projectId?.startsWith('demo-')) {
+  throw new Error(
+    'Emulator mode requires a demo- project ID in VITE_FIREBASE_PROJECT_ID to prevent connecting to a live Firebase project.'
+  );
+}
 
 // Validate Firebase configuration
 const validateFirebaseConfig = () => {
@@ -37,15 +44,21 @@ const validateFirebaseConfig = () => {
   const missingFields = requiredFields.filter(field => !firebaseConfig[field]);
   
   if (missingFields.length > 0) {
-    throw new Error(`Missing Firebase configuration: ${missingFields.join(', ')}`);
+    throw new Error(`Missing Firebase configuration: ${missingFields.join(', ')}. Set VITE_FIREBASE_* environment variables.`);
   }
 };
 
-// Initialize Firebase with enhanced error handling
+// Initialize Firebase with fail-closed configuration (no fake Auth/Firestore stubs)
 let app: any;
 let analytics: any;
 let auth: any;
 let db: any;
+
+// Prevent duplicate emulator connections during Vite HMR, keyed by emulator target
+const globalForFirebase = globalThis as typeof globalThis & {
+  __tasEmulatorConnectedAuthKey?: string;
+  __tasEmulatorConnectedFirestoreKey?: string;
+};
 
 try {
   // Validate configuration first
@@ -55,51 +68,71 @@ try {
   app = initializeApp(firebaseConfig);
   console.log('Firebase app initialized successfully');
 
-  // Initialize auth with enhanced error handling
+  // Initialize auth and Firestore
   auth = getAuth(app);
-  
-  // Set custom settings for better connectivity
-  auth.settings = {
-    appVerificationDisabledForTesting: false,
-  };
-
-  // Initialize Firestore
   db = getFirestore(app);
 
-  // Initialize analytics with error handling (optional)
-  try {
-    if (typeof window !== 'undefined' && !window.location.hostname.includes('localhost')) {
-      analytics = getAnalytics(app);
-      console.log('Analytics initialized successfully');
+  if (useEmulator) {
+    const authEmulatorHost =
+      import.meta.env.VITE_FIREBASE_AUTH_EMULATOR_HOST || 'http://127.0.0.1:9099';
+    const firestoreEmulatorHost =
+      import.meta.env.VITE_FIREBASE_FIRESTORE_EMULATOR_HOST || '127.0.0.1';
+    const firestoreEmulatorPort = Number(
+      import.meta.env.VITE_FIREBASE_FIRESTORE_EMULATOR_PORT || 8081
+    );
+
+    // Firebase SDKs do not support reconnecting a live Auth/Firestore instance to a
+    // different emulator target; require a full page reload instead of attempting it.
+    const authEmulatorTarget = `${firebaseConfig.projectId}|${authEmulatorHost}`;
+    const firestoreEmulatorTarget =
+      `${firebaseConfig.projectId}|${firestoreEmulatorHost}:${firestoreEmulatorPort}`;
+
+    if (globalForFirebase.__tasEmulatorConnectedAuthKey !== authEmulatorTarget) {
+      if (globalForFirebase.__tasEmulatorConnectedAuthKey) {
+        throw new Error(
+          'Firebase Auth emulator target changed; reload the page to reconnect.'
+        );
+      }
+      connectAuthEmulator(auth, authEmulatorHost, { disableWarnings: true });
+      globalForFirebase.__tasEmulatorConnectedAuthKey = authEmulatorTarget;
     }
-  } catch (analyticsError) {
-    console.warn("Analytics initialization failed:", analyticsError);
+    if (globalForFirebase.__tasEmulatorConnectedFirestoreKey !== firestoreEmulatorTarget) {
+      if (globalForFirebase.__tasEmulatorConnectedFirestoreKey) {
+        throw new Error(
+          'Firebase Firestore emulator target changed; reload the page to reconnect.'
+        );
+      }
+      connectFirestoreEmulator(db, firestoreEmulatorHost, firestoreEmulatorPort);
+      globalForFirebase.__tasEmulatorConnectedFirestoreKey = firestoreEmulatorTarget;
+    }
+
+    // Never initialize production Analytics in the local emulator environment
     analytics = null;
+    console.log('Firebase emulators connected (Auth, Firestore) - local demo mode');
+  } else {
+    // Set custom settings for better connectivity
+    auth.settings = {
+      appVerificationDisabledForTesting: false,
+    };
+
+    // Initialize analytics with error handling (optional)
+    try {
+      if (typeof window !== 'undefined' && !window.location.hostname.includes('localhost')) {
+        analytics = getAnalytics(app);
+        console.log('Analytics initialized successfully');
+      }
+    } catch (analyticsError) {
+      console.warn("Analytics initialization failed:", analyticsError);
+      analytics = null;
+    }
   }
 
   console.log('Firebase services initialized successfully');
 
 } catch (error) {
+  // Fail closed: do not install fake Auth/Firestore stubs or fall back to any other project.
   console.error("Firebase initialization failed:", error);
-  
-  // Create fallback objects to prevent app crashes
-  auth = {
-    currentUser: null,
-    onAuthStateChanged: () => () => {},
-    signInWithEmailAndPassword: () => Promise.reject(new Error('Firebase not initialized')),
-    signOut: () => Promise.reject(new Error('Firebase not initialized')),
-  };
-  
-  db = {
-    collection: () => Promise.reject(new Error('Firebase not initialized')),
-  };
-  
-  // Show user-friendly error
-  if (typeof window !== 'undefined') {
-    setTimeout(() => {
-      alert('Firebase connection failed. Please check your internet connection and refresh the page.');
-    }, 1000);
-  }
+  throw error;
 }
 
 export { analytics, auth, db };
@@ -272,20 +305,38 @@ const getFriendlyErrorMessage = (error: any): string => {
 const delay = (ms: number): Promise<void> =>
   new Promise(resolve => setTimeout(resolve, ms));
 
-// Connection test function
-export const testFirebaseConnection = async (): Promise<boolean> => {
+// Probe Firestore reachability. A rules/auth denial still proves the endpoint responded.
+type ConnectionProbeResult = 'connected' | 'denied' | 'unreachable';
+
+const probeFirestoreConnection = async (): Promise<ConnectionProbeResult> => {
   try {
-    // Try a simple read operation to test connectivity
-    if (db) {
-      await getDocs(query(collection(db, 'connection-test'), limit(1)));
-      console.log('Firebase connection test successful');
-      return true;
+    if (!db) return 'unreachable';
+    await getDocs(query(collection(db, 'connection-test'), limit(1)));
+    return 'connected';
+  } catch (error: any) {
+    const code = String(error?.code || '').toLowerCase();
+    if (code === 'permission-denied' || code === 'unauthenticated') {
+      // Firestore responded but rejected the read via rules or auth state.
+      // This is not a network/emulator connectivity failure.
+      return 'denied';
     }
-    return false;
-  } catch (error) {
     console.warn('Firebase connection test failed:', error);
-    return false;
+    return 'unreachable';
   }
+};
+
+// Connection test function: true means the Firestore endpoint is reachable
+// (including a rules-based denial); false means a genuine connectivity failure.
+export const testFirebaseConnection = async (): Promise<boolean> => {
+  const result = await probeFirestoreConnection();
+  if (result === 'connected') {
+    console.log('Firebase connection test successful');
+  } else if (result === 'denied') {
+    console.info(
+      'Firestore endpoint reachable; connection-test read denied by security rules or auth state.'
+    );
+  }
+  return result !== 'unreachable';
 };
 
 // Initialize connection test on load

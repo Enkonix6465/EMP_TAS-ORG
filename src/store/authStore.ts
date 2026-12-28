@@ -21,12 +21,16 @@ interface UserData {
 interface AuthState {
   user: User | null;
   userData: UserData | null;
+  isTeamLeader: boolean;
+  roleLoading: boolean;
   loading: boolean;
   connectionError: boolean;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   setUser: (user: User | null) => void;
   setUserData: (userData: UserData | null) => void;
+  setTeamLeader: (isTeamLeader: boolean) => void;
+  setRoleLoading: (roleLoading: boolean) => void;
   setConnectionError: (error: boolean) => void;
   retryConnection: () => Promise<void>;
 }
@@ -34,6 +38,8 @@ interface AuthState {
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   userData: null,
+  isTeamLeader: false,
+  roleLoading: true,
   loading: true,
   connectionError: false,
   
@@ -83,20 +89,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       } else if (error.code === 'auth/network-request-failed') {
         set({ connectionError: true });
         toast.error('Network connection failed. Please check your internet connection.');
-      } else if (error.code === 'auth/user-not-found') {
-        toast.error('No account found with this email. Please contact your administrator.');
-      } else if (error.code === 'auth/wrong-password') {
-        toast.error('Incorrect password. Please try again.');
+      } else if (
+        error.code === 'auth/user-not-found' ||
+        error.code === 'auth/wrong-password' ||
+        error.code === 'auth/invalid-credential' ||
+        error.code === 'auth/user-disabled'
+      ) {
+        toast.error('Invalid email or password. Please try again.');
       } else if (error.code === 'auth/invalid-email') {
         toast.error('Please enter a valid email address.');
-      } else if (error.code === 'auth/user-disabled') {
-        toast.error('This account has been disabled. Please contact your administrator.');
       } else if (error.code === 'auth/too-many-requests') {
         toast.error('Too many failed attempts. Please try again later or reset your password.');
-      } else if (error.code === 'auth/invalid-credential') {
-        toast.error('Invalid credentials. Please check your email and password.');
       } else {
-        toast.error(error.message || 'Login failed. Please try again.');
+        toast.error('Login failed. Please try again.');
       }
       
       throw error;
@@ -109,13 +114,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         await firebaseSignOut(auth);
       }, undefined, 'Signing out');
       
-      set({ user: null, userData: null, connectionError: false });
+      set({ user: null, userData: null, isTeamLeader: false, roleLoading: false, connectionError: false });
       toast.success('Successfully signed out!');
     } catch (error: any) {
       console.error('Sign out error:', error);
       
       // Even if sign out fails, clear local state
-      set({ user: null, userData: null });
+      set({ user: null, userData: null, isTeamLeader: false, roleLoading: false });
       
       if (error.message.includes('network')) {
         toast.error('Network error during sign out. You have been signed out locally.');
@@ -127,6 +132,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   
   setUser: (user) => set({ user, loading: false }),
   setUserData: (userData) => set({ userData }),
+  setTeamLeader: (isTeamLeader) => set({ isTeamLeader }),
+  setRoleLoading: (roleLoading) => set({ roleLoading }),
   setConnectionError: (error) => set({ connectionError: error }),
   
   retryConnection: async () => {
@@ -164,6 +171,7 @@ onAuthStateChanged(auth, async (user) => {
   
   try {
     if (user) {
+      state.setRoleLoading(true);
       // Fetch user data when auth state changes with timeout
       await withErrorHandling(async () => {
         const usersRef = collection(db, 'users');
@@ -184,11 +192,22 @@ onAuthStateChanged(auth, async (user) => {
           };
           state.setUserData(basicUserData);
         }
+
+        try {
+          const teamLeaderDoc = await getDoc(doc(db, 'teamLeaders', user.uid));
+          state.setTeamLeader(teamLeaderDoc.exists());
+        } catch (tlError) {
+          console.warn('Failed to check team leader status:', tlError);
+          state.setTeamLeader(false);
+        }
         
         state.setConnectionError(false);
       }, null, 'Loading user data on auth change');
+      state.setRoleLoading(false);
     } else {
       state.setUserData(null);
+      state.setTeamLeader(false);
+      state.setRoleLoading(false);
       state.setConnectionError(false);
     }
   } catch (error) {

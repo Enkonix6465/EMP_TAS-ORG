@@ -61,6 +61,50 @@ import {
   Tooltip,
 } from "recharts";
 
+const parseTaskDate = (value: unknown): Date | null => {
+  if (value === null || value === undefined || value === "") return null;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+  if (typeof value === "object" && value !== null) {
+    const obj = value as { toDate?: () => Date; seconds?: number };
+    if (typeof obj.toDate === "function") {
+      try {
+        const converted = obj.toDate();
+        return converted instanceof Date && !Number.isNaN(converted.getTime())
+          ? converted
+          : null;
+      } catch {
+        return null;
+      }
+    }
+    if (typeof obj.seconds === "number" && Number.isFinite(obj.seconds)) {
+      const converted = new Date(obj.seconds * 1000);
+      return Number.isNaN(converted.getTime()) ? null : converted;
+    }
+  }
+  if (typeof value === "string") {
+    const dateOnlyMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dateOnlyMatch) {
+      const year = Number(dateOnlyMatch[1]);
+      const month = Number(dateOnlyMatch[2]);
+      const day = Number(dateOnlyMatch[3]);
+      const localDate = new Date(year, month - 1, day);
+      if (
+        Number.isNaN(localDate.getTime()) ||
+        localDate.getFullYear() !== year ||
+        localDate.getMonth() !== month - 1 ||
+        localDate.getDate() !== day
+      ) {
+        return null;
+      }
+      return localDate;
+    }
+  }
+  const parsed = new Date(value as string | number);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+};
+
 export default function Dashboard() {
   const { user } = useAuthStore();
   const navigate = useNavigate();
@@ -169,24 +213,27 @@ export default function Dashboard() {
           (snapshot) => {
             if (mounted) {
               hasConnected = true;
-              const taskEvents = snapshot.docs.map((doc) => ({
-                id: doc.id,
-                title: doc.data().title,
-                description: doc.data().description,
-                date: new Date(doc.data().due_date || Date.now()),
-                type: "task",
-                status: doc.data().status,
-                priority: doc.data().priority,
-                project_id: doc.data().project_id,
-                assigned_to: doc.data().assigned_to,
-                created_by: doc.data().created_by,
-                created_at: doc.data().created_at,
-                progress_updated_at: doc.data().progress_updated_at,
-                task_id: doc.data().task_id,
-                progress: doc.data().progress,
-                tags: doc.data().tags,
-                ...doc.data(),
-              }));
+              const taskEvents = snapshot.docs.map((doc) => {
+                const data = doc.data();
+                return {
+                  id: doc.id,
+                  ...data,
+                  title: data.title,
+                  description: data.description,
+                  date: parseTaskDate(data.due_date),
+                  type: "task",
+                  status: data.status,
+                  priority: data.priority,
+                  project_id: data.project_id,
+                  assigned_to: data.assigned_to,
+                  created_by: data.created_by,
+                  created_at: data.created_at,
+                  progress_updated_at: data.progress_updated_at,
+                  task_id: data.task_id,
+                  progress: data.progress,
+                  tags: data.tags,
+                };
+              });
               setEvents(taskEvents);
               setLoading(false);
             }
@@ -293,13 +340,13 @@ export default function Dashboard() {
     if (viewMode === "day") {
       return [currentDate];
     } else if (viewMode === "week") {
-      const weekStart = startOfWeek(currentDate);
+      const weekStart = startOfWeek(currentDate, { weekStartsOn: 1 });
       return eachDayOfInterval({ start: weekStart, end: addDays(weekStart, 6) });
     } else {
       const monthStart = startOfMonth(currentDate);
       const monthEnd = endOfMonth(currentDate);
-      const calendarStart = startOfWeek(monthStart);
-      const calendarEnd = endOfWeek(monthEnd);
+      const calendarStart = startOfWeek(monthStart, { weekStartsOn: 1 });
+      const calendarEnd = endOfWeek(monthEnd, { weekStartsOn: 1 });
       return eachDayOfInterval({ start: calendarStart, end: calendarEnd });
     }
   };
@@ -308,9 +355,10 @@ export default function Dashboard() {
 
   const getEventsForDate = (date: Date) => {
     return events.filter(event => {
+      if (!event.date) return false;
       const eventMatches = isSameDay(event.date, date);
       const projectMatches = selectedProject === "all" || event.project_id === selectedProject;
-      const searchMatches = !searchTerm || event.title.toLowerCase().includes(searchTerm.toLowerCase());
+      const searchMatches = !searchTerm || (event.title || "").toLowerCase().includes(searchTerm.toLowerCase());
       const statusMatches = statusFilter === "all" ||
         (statusFilter === "overdue" && new Date() > event.date && event.status !== "completed") ||
         (statusFilter !== "overdue" && event.status === statusFilter);
@@ -378,7 +426,7 @@ export default function Dashboard() {
     if (viewMode === "day") {
       return format(currentDate, "EEEE, MMMM d, yyyy");
     } else if (viewMode === "week") {
-      const weekStart = startOfWeek(currentDate);
+      const weekStart = startOfWeek(currentDate, { weekStartsOn: 1 });
       const weekEnd = addDays(weekStart, 6);
       return `${format(weekStart, "MMM d")} - ${format(weekEnd, "MMM d, yyyy")}`;
     } else {
@@ -430,10 +478,9 @@ export default function Dashboard() {
       const updatedTime = event.progress_updated_at || event.updated_at;
       if (!updatedTime) return false;
 
-      const dueDateObj = new Date(dueDate.toDate ? dueDate.toDate() : dueDate);
-      const completedDateObj = updatedTime.toDate ?
-        updatedTime.toDate() :
-        (updatedTime.seconds ? new Date(updatedTime.seconds * 1000) : new Date(updatedTime));
+      const dueDateObj = parseTaskDate(dueDate);
+      const completedDateObj = parseTaskDate(updatedTime);
+      if (!dueDateObj || !completedDateObj) return false;
 
       return completedDateObj <= dueDateObj;
     }).length;
@@ -816,6 +863,7 @@ export default function Dashboard() {
             {calendarDays.map((day, index) => {
               const dayEvents = getEventsForDate(day);
               const isToday_ = isToday(day);
+              const isSelected = selectedDate ? isSameDay(day, selectedDate) : false;
               const isCurrentMonth = viewMode === "week" || isSameMonth(day, currentDate);
 
               return (
@@ -823,8 +871,14 @@ export default function Dashboard() {
                   key={index}
                   className={`p-2 min-h-[100px] border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors cursor-pointer rounded-md ${
                     !isCurrentMonth ? "text-gray-400 bg-gray-50/50 dark:bg-gray-800/50" : ""
-                  } ${isToday_ ? "bg-cyan-50 dark:bg-cyan-950/50 border-cyan-200 dark:border-cyan-800" : ""}`}
-                  onClick={() => setSelectedDate(day)}
+                  } ${isToday_ ? "bg-cyan-50 dark:bg-cyan-950/50 border-cyan-200 dark:border-cyan-800" : ""} ${
+                    isSelected ? "ring-2 ring-cyan-500" : ""
+                  }`}
+                  onClick={() => {
+                    setSelectedDate(day);
+                    setSelectedDayTasks(dayEvents);
+                    setShowDayTasksModal(true);
+                  }}
                 >
                   <div className={`text-xs font-medium mb-2 ${
                     isToday_
@@ -901,7 +955,7 @@ export default function Dashboard() {
               <div className="p-4 border-b border-gray-200 dark:border-gray-700">
                 <div className="flex items-center justify-between">
                   <h2 className="text-lg font-bold text-gray-900 dark:text-white">
-                    All Tasks
+                    {selectedDate ? format(selectedDate, "EEEE, MMMM d, yyyy") : "All Tasks"}
                   </h2>
                   <button
                     onClick={() => setShowDayTasksModal(false)}
@@ -1015,7 +1069,7 @@ export default function Dashboard() {
                     {selectedTask.due_date && (
                       <div className="flex items-center gap-1">
                         <Calendar className="w-4 h-4" />
-                        <span>Due: {new Date(selectedTask.due_date).toLocaleDateString()}</span>
+                        <span>Due: {parseTaskDate(selectedTask.due_date)?.toLocaleDateString() || "N/A"}</span>
                       </div>
                     )}
                     <div className="flex items-center gap-1">

@@ -6,6 +6,7 @@ import {
   updateDoc,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   query,
   where,
@@ -40,23 +41,53 @@ function Projects() {
     teamId: "",
   });
   const queryClient = useQueryClient();
-  const { user } = useAuthStore();
+  const { user, userData, isTeamLeader } = useAuthStore();
+  const isAdmin = ["admin", "super_admin"].includes((userData?.role || "").toLowerCase());
 
-  const { data: projects = [], isLoading: projectsLoading } = useQuery("projects", async () => {
-    const q = query(collection(db, "projects"));
-    const snap = await getDocs(q);
-    return snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-  });
+  const { data: teams = [] } = useQuery(
+    ["teams", user?.uid, isTeamLeader, isAdmin],
+    async () => {
+      if (!user?.uid) return [];
+      const q = isAdmin
+        ? collection(db, "teams")
+        : isTeamLeader
+          ? query(collection(db, "teams"), where("created_by", "==", user.uid))
+          : query(collection(db, "teams"), where("members", "array-contains", user.uid));
+      const snap = await getDocs(q);
+      return snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    },
+    { enabled: !!user?.uid }
+  );
 
-  const { data: teams = [] } = useQuery("teams", async () => {
-    const snap = await getDocs(collection(db, "teams"));
-    return snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-  });
+  const { data: projects = [], isLoading: projectsLoading } = useQuery(
+    ["projects", user?.uid, isTeamLeader, isAdmin, teams.length],
+    async () => {
+      if (!user?.uid) return [];
+      if (isAdmin) {
+        const snap = await getDocs(collection(db, "projects"));
+        return snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+      }
+      if (teams.length === 0) return [];
+      const q = query(collection(db, "projects"), where("members", "array-contains", user.uid));
+      const snap = await getDocs(q);
+      return snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    },
+    { enabled: !!user?.uid }
+  );
 
-  const { data: employees = [] } = useQuery("employees", async () => {
-    const snap = await getDocs(collection(db, "employees"));
-    return snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-  });
+  const { data: employees = [] } = useQuery(
+    ["employees", user?.uid, isTeamLeader, isAdmin],
+    async () => {
+      if (!user?.uid) return [];
+      if (isAdmin || isTeamLeader) {
+        const snap = await getDocs(collection(db, "employees"));
+        return snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+      }
+      const empDoc = await getDoc(doc(db, "employees", user.uid));
+      return empDoc.exists() ? [{ id: empDoc.id, ...empDoc.data() }] : [];
+    },
+    { enabled: !!user?.uid }
+  );
 
   const getEmployeeName = (id: string) =>
     employees.find((e: any) => e.id === id)?.name || id;
@@ -66,8 +97,13 @@ function Projects() {
 
   const createProject = useMutation(
     async (data: typeof formData) => {
+      const selectedTeam = teams.find((t: any) => t.id === data.teamId) as any;
+      const memberSet = new Set<string>(selectedTeam?.members || []);
+      if (user?.uid) memberSet.add(user.uid);
+      if (selectedTeam?.created_by) memberSet.add(selectedTeam.created_by);
       await addDoc(collection(db, "projects"), {
         ...data,
+        members: Array.from(memberSet),
         created_by: user?.uid,
         created_at: serverTimestamp(),
       });
@@ -290,12 +326,12 @@ function Projects() {
                     <div className="flex items-center gap-2 text-sm">
                       <Calendar className="w-4 h-4 text-green-500" />
                       <span className="text-gray-600 dark:text-gray-400">Start:</span>
-                      <span className="text-gray-900 dark:text-white">{project.startDate}</span>
+                      <span className="text-gray-900 dark:text-white">{project.startDate || "Not set"}</span>
                     </div>
                     <div className="flex items-center gap-2 text-sm">
                       <Calendar className="w-4 h-4 text-red-500" />
                       <span className="text-gray-600 dark:text-gray-400">Deadline:</span>
-                      <span className="text-gray-900 dark:text-white">{project.deadline}</span>
+                      <span className="text-gray-900 dark:text-white">{project.deadline || "Not set"}</span>
                     </div>
                   </div>
 

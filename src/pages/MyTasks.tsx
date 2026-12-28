@@ -35,6 +35,9 @@ import {
   ChevronRight,
 } from "lucide-react";
 import toast from "react-hot-toast";
+import { doc, updateDoc, arrayUnion, serverTimestamp } from "firebase/firestore";
+import { db } from "../lib/firebase";
+import { sanitizeExternalUrl } from "../lib/utils";
 
 const KanbanPage = () => {
   const { user } = useAuthStore();
@@ -60,6 +63,97 @@ const KanbanPage = () => {
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [taskComments, setTaskComments] = useState<{[key: string]: string}>({});
   const [newComment, setNewComment] = useState("");
+  const [savingComment, setSavingComment] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editProgress, setEditProgress] = useState<number>(0);
+  const [editProgressDescription, setEditProgressDescription] = useState("");
+  const [editProgressLink, setEditProgressLink] = useState("");
+
+  const handleAddComment = async () => {
+    const trimmed = newComment.trim();
+    if (!selectedTask?.id || !user?.uid) return;
+    if (!trimmed) {
+      toast.error("Comment cannot be empty");
+      return;
+    }
+
+    setSavingComment(true);
+    try {
+      const commentObj = {
+        text: trimmed,
+        author: user.displayName || user.email || user.uid,
+        author_uid: user.uid,
+        created_at: new Date().toISOString(),
+      };
+      await updateDoc(doc(db, "tasks", selectedTask.id), {
+        comments: arrayUnion(commentObj),
+      });
+      setSelectedTask((prev: any) =>
+        prev
+          ? { ...prev, comments: [...(prev.comments || []), commentObj] }
+          : prev
+      );
+      setNewComment("");
+      toast.success("Comment added!");
+    } catch (error: any) {
+      console.error("Failed to add comment:", error);
+      toast.error(error?.message || "Failed to add comment");
+    } finally {
+      setSavingComment(false);
+    }
+  };
+
+  const handleOpenEdit = (task: any) => {
+    if (editingTaskId === task.id) {
+      setEditingTaskId(null);
+      return;
+    }
+    setEditProgress(typeof task.progress === "number" ? task.progress : 0);
+    setEditProgressDescription(task.progress_description || "");
+    setEditProgressLink(task.progress_link || "");
+    setEditingTaskId(task.id);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!selectedTask?.id || !user?.uid) return;
+
+    const progressValue = Number(editProgress);
+    if (!Number.isFinite(progressValue) || progressValue < 0 || progressValue > 100) {
+      toast.error("Progress must be between 0 and 100");
+      return;
+    }
+
+    let safeLink = "";
+    if (editProgressLink.trim()) {
+      const validated = sanitizeExternalUrl(editProgressLink);
+      if (!validated) {
+        toast.error("Progress link must be a valid http:// or https:// URL");
+        return;
+      }
+      safeLink = validated;
+    }
+
+    setSavingEdit(true);
+    try {
+      const updates = {
+        progress: progressValue,
+        progress_description: editProgressDescription.trim(),
+        progress_link: safeLink,
+        progress_updated_at: serverTimestamp(),
+      };
+      await updateDoc(doc(db, "tasks", selectedTask.id), updates);
+      setSelectedTask((prev: any) =>
+        prev ? { ...prev, ...updates, progress_updated_at: new Date().toISOString() } : prev
+      );
+      setEditingTaskId(null);
+      toast.success("Task progress updated!");
+    } catch (error: any) {
+      console.error("Failed to update task:", error);
+      toast.error(error?.message || "Failed to update task");
+    } finally {
+      setSavingEdit(false);
+    }
+  };
   const [newTaskForm, setNewTaskForm] = useState({
     title: "",
     description: "",
@@ -116,21 +210,21 @@ const KanbanPage = () => {
       title: "Pending",
       icon: Circle,
       color: "gray",
-      count: filteredTasks.filter((t: any) => t.status === "pending").length
+      count: filteredTasks.filter((t: any) => (t.progress_status || t.status) === "pending").length
     },
     {
       id: "in_progress",
       title: "In Progress",
       icon: Clock,
       color: "cyan",
-      count: filteredTasks.filter((t: any) => t.status === "in_progress").length
+      count: filteredTasks.filter((t: any) => (t.progress_status || t.status) === "in_progress").length
     },
     {
       id: "completed",
       title: "Completed",
       icon: CheckCircle,
       color: "green",
-      count: filteredTasks.filter((t: any) => t.status === "completed").length
+      count: filteredTasks.filter((t: any) => (t.progress_status || t.status) === "completed").length
     }
   ];
 
@@ -547,7 +641,7 @@ const KanbanPage = () => {
                   'bg-gradient-to-b from-green-50/30 to-white dark:from-green-950/20 dark:to-gray-900'
                 }`}>
                   <AnimatePresence mode="popLayout">
-                    {filteredTasks.filter((t: any) => t.status === column.id).map((task: any, taskIndex: number) => (
+                    {filteredTasks.filter((t: any) => (t.progress_status || t.status) === column.id).map((task: any, taskIndex: number) => (
                       <motion.div
                         key={task.id}
                         initial={{
@@ -589,7 +683,7 @@ const KanbanPage = () => {
                   </AnimatePresence>
                   
                   {/* Enhanced Empty State */}
-                  {filteredTasks.filter((t: any) => t.status === column.id).length === 0 && (
+                  {filteredTasks.filter((t: any) => (t.progress_status || t.status) === column.id).length === 0 && (
                     <motion.div
                       initial={{ opacity: 0, scale: 0.9 }}
                       animate={{ opacity: 1, scale: 1 }}
@@ -789,18 +883,12 @@ const KanbanPage = () => {
                       className="w-full px-3 py-2 text-sm border border-gray-200 dark:border-gray-700 rounded-md bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-cyan-500 focus:border-cyan-500 resize-none"
                     />
                     <button
-                      onClick={() => {
-                        if (newComment.trim()) {
-                          // Add comment logic here
-                          toast.success("Comment added!");
-                          setNewComment("");
-                        }
-                      }}
-                      disabled={!newComment.trim()}
+                      onClick={handleAddComment}
+                      disabled={!newComment.trim() || savingComment}
                       className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm bg-cyan-500 text-white rounded-md hover:bg-cyan-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <MessageCircle className="w-4 h-4" />
-                      Add Comment
+                      {savingComment ? "Adding..." : "Add Comment"}
                     </button>
                   </div>
                 </div>
@@ -808,7 +896,7 @@ const KanbanPage = () => {
                 {/* Quick Actions */}
                 <div className="space-y-2 pt-4 border-t border-gray-200 dark:border-gray-700">
                   <button
-                    onClick={() => setEditingTaskId(editingTaskId === selectedTask.id ? null : selectedTask.id)}
+                    onClick={() => handleOpenEdit(selectedTask)}
                     className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm bg-cyan-500 text-white rounded-md hover:bg-cyan-600 transition-colors"
                   >
                     <Edit className="w-4 h-4" />
@@ -843,54 +931,49 @@ const KanbanPage = () => {
                 {/* Edit Form */}
                 {editingTaskId === selectedTask.id && (
                   <div className="space-y-3 pt-4 border-t border-gray-200 dark:border-gray-700">
-                    <h4 className="text-sm font-semibold text-gray-900 dark:text-white">Edit Task</h4>
+                    <h4 className="text-sm font-semibold text-gray-900 dark:text-white">Update Task Progress</h4>
 
                     <div>
-                      <label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">Title</label>
+                      <label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">Progress Notes</label>
+                      <textarea
+                        rows={3}
+                        value={editProgressDescription}
+                        onChange={(e) => setEditProgressDescription(e.target.value)}
+                        placeholder="Describe your progress..."
+                        className="w-full px-3 py-2 text-sm border border-gray-200 dark:border-gray-700 rounded-md bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-1 focus:ring-cyan-500 resize-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">Progress Link (http/https)</label>
                       <input
-                        type="text"
-                        defaultValue={selectedTask.title}
+                        type="url"
+                        value={editProgressLink}
+                        onChange={(e) => setEditProgressLink(e.target.value)}
+                        placeholder="https://..."
                         className="w-full px-3 py-2 text-sm border border-gray-200 dark:border-gray-700 rounded-md bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-1 focus:ring-cyan-500"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">Description</label>
-                      <textarea
-                        rows={3}
-                        defaultValue={selectedTask.description}
-                        className="w-full px-3 py-2 text-sm border border-gray-200 dark:border-gray-700 rounded-md bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-1 focus:ring-cyan-500 resize-none"
+                      <label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">Progress (%)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={editProgress}
+                        onChange={(e) => setEditProgress(Number(e.target.value))}
+                        className="w-full px-2 py-2 text-sm border border-gray-200 dark:border-gray-700 rounded-md bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-1 focus:ring-cyan-500"
                       />
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">Priority</label>
-                        <select
-                          defaultValue={selectedTask.priority}
-                          className="w-full px-2 py-2 text-sm border border-gray-200 dark:border-gray-700 rounded-md bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-1 focus:ring-cyan-500"
-                        >
-                          <option value="low">Low</option>
-                          <option value="medium">Medium</option>
-                          <option value="high">High</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">Progress</label>
-                        <input
-                          type="number"
-                          min="0"
-                          max="100"
-                          defaultValue={selectedTask.progress || 0}
-                          className="w-full px-2 py-2 text-sm border border-gray-200 dark:border-gray-700 rounded-md bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-1 focus:ring-cyan-500"
-                        />
-                      </div>
-                    </div>
-
                     <div className="flex gap-2">
-                      <button className="flex-1 px-3 py-2 text-sm bg-green-500 text-white rounded-md hover:bg-green-600 transition-colors">
-                        Save Changes
+                      <button
+                        onClick={handleSaveEdit}
+                        disabled={savingEdit}
+                        className="flex-1 px-3 py-2 text-sm bg-green-500 text-white rounded-md hover:bg-green-600 transition-colors disabled:opacity-50"
+                      >
+                        {savingEdit ? "Saving..." : "Save Changes"}
                       </button>
                       <button
                         onClick={() => setEditingTaskId(null)}

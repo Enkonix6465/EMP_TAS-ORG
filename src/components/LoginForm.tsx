@@ -73,20 +73,16 @@ export function LoginForm({
         toast.error("Connection timeout. Please check your internet connection and try again.");
       } else if (err.code === 'auth/network-request-failed') {
         toast.error("Network connection failed. Please check your internet connection and try again.");
-      } else if (err.code === 'auth/user-not-found') {
-        toast.error("No account found with this email. Please contact your administrator.");
-      } else if (err.code === 'auth/wrong-password') {
-        toast.error("Incorrect password. Please try again.");
+      } else if (err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
+        toast.error("Invalid email or password. Please try again.");
       } else if (err.code === 'auth/invalid-email') {
         toast.error("Please enter a valid email address.");
       } else if (err.code === 'auth/user-disabled') {
-        toast.error("This account has been disabled. Please contact your administrator.");
+        toast.error("Invalid email or password. Please try again.");
       } else if (err.code === 'auth/too-many-requests') {
         toast.error("Too many failed attempts. Please try again later or reset your password.");
-      } else if (err.code === 'auth/invalid-credential') {
-        toast.error("Invalid credentials. Please check your email and password.");
       } else {
-        toast.error(err.message || "Login failed. Please try again.");
+        toast.error("Login failed. Please try again.");
       }
       console.error('Login error:', err);
     } finally {
@@ -116,7 +112,9 @@ export function LoginForm({
       console.error('Password reset error:', err);
       // Handle different error types
       if (err.code === 'auth/user-not-found') {
-        toast.error("No account found with this email address.");
+        toast.success("If an account exists for this email, a password reset link has been sent.");
+        setShowForgotPassword(false);
+        setForgotEmail("");
       } else if (err.code === 'auth/invalid-email') {
         toast.error("Please enter a valid email address.");
       } else if (err.code === 'auth/too-many-requests') {
@@ -190,7 +188,7 @@ export function LoginForm({
                       USERNAME
                     </Label>
                     <div className="relative">
-                      <User className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400 dark:text-gray-500" />
+                      <User className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-500 dark:text-gray-300 pointer-events-none" />
                       <Input
                         id="email"
                         type="email"
@@ -208,7 +206,7 @@ export function LoginForm({
                       PASSWORD
                     </Label>
                     <div className="relative">
-                      <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400 dark:text-gray-500" />
+                      <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-500 dark:text-gray-300 pointer-events-none" />
                       <Input
                         id="password"
                         type="password"
@@ -337,7 +335,7 @@ export function LoginForm({
                   Email Address
                 </Label>
                 <div className="relative">
-                  <User className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400 dark:text-gray-500" />
+                  <User className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-500 dark:text-gray-300 pointer-events-none" />
                   <Input
                     id="forgot-email"
                     type="email"
