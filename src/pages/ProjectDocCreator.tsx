@@ -1,7 +1,10 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
+import toast from "react-hot-toast";
 import ReactQuill from "react-quill";
 import "react-quill/dist/quill.snow.css";
 import { useThemeStore } from "../store/themeStore";
+import { useAuthStore } from "../store/authStore";
+import { sanitizeHtml } from "../lib/utils";
 
 /**
  * StrictMode bypass wrapper for ReactQuill to prevent findDOMNode warnings
@@ -43,7 +46,12 @@ const ProjectDocManager = () => {
   const [content, setContent] = useState("");
   const [previewMode, setPreviewMode] = useState(false);
   const [userEmail, setUserEmail] = useState("");
+  const editorRef = useRef<HTMLDivElement | null>(null);
   const { theme } = useThemeStore();
+  const { user, userData, isTeamLeader } = useAuthStore();
+  const isAdmin = ["admin", "super_admin"].includes(
+    (userData?.role || "").toLowerCase()
+  );
 
   // Aggressive warning suppression for ReactQuill
   useEffect(() => {
@@ -94,10 +102,18 @@ const ProjectDocManager = () => {
 
   // Fetch documents for selected project
   const fetchDocs = async (projId: string) => {
-    const snapshot = await getDocs(collection(db, "projectDocs"));
+    const currentUser = user;
+    if (!currentUser?.uid) {
+      setDocuments([]);
+      return;
+    }
+    const q = isTeamLeader || isAdmin
+      ? query(collection(db, "projectDocs"), where("projectId", "==", projId))
+      : query(collection(db, "projectDocs"), where("created_by", "==", currentUser.uid));
+    const snapshot = await getDocs(q);
     const filtered = snapshot.docs
       .map((doc) => ({ id: doc.id, ...doc.data() }))
-      .filter((d) => d.projectId === projId);
+      .filter((d: any) => d.projectId === projId);
     setDocuments(filtered);
   };
 
@@ -113,6 +129,10 @@ const ProjectDocManager = () => {
     setSelectedDoc(null);
     setContent("");
     setPreviewMode(false);
+    toast.success("Started new draft");
+    setTimeout(() => {
+      editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 50);
   };
 
   const handleDocClick = (docData: any) => {
@@ -122,15 +142,21 @@ const ProjectDocManager = () => {
   };
 
   const saveDocument = async () => {
+    if (!user?.uid) {
+      toast.error("Please sign in to save documents");
+      return;
+    }
     if (!projectId || !content) return alert("Missing project or content");
 
+    const sanitizedContent = sanitizeHtml(content);
     let docId = selectedDoc?.id || `${projectId}_${uuidv4()}`;
     const docRef = doc(db, "projectDocs", docId);
     const docData = {
       projectId,
       projectName,
-      htmlContent: content,
-      createdBy: userEmail,
+      htmlContent: sanitizedContent,
+      createdBy: userEmail || user.email || "",
+      created_by: user.uid,
       updatedAt: new Date().toISOString(),
     };
 
@@ -213,7 +239,7 @@ const ProjectDocManager = () => {
             </div>
 
             {/* Editor Header */}
-            <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg p-4 shadow-sm mb-6">
+            <div ref={editorRef} className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg p-4 shadow-sm mb-6">
               <div className="flex justify-between items-center">
                 <div>
                   <h3 className="text-lg font-semibold text-gray-900 dark:text-white">
@@ -281,7 +307,7 @@ const ProjectDocManager = () => {
                                [&>em]:text-gray-800 [&>em]:dark:text-gray-200
                                [&>a]:text-cyan-600 [&>a]:dark:text-cyan-400
                                [&>a:hover]:text-cyan-700 [&>a:hover]:dark:text-cyan-300"
-                    dangerouslySetInnerHTML={{ __html: content }}
+                    dangerouslySetInnerHTML={{ __html: sanitizeHtml(content) }}
                   />
                 </div>
               </div>

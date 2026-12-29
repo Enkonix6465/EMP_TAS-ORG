@@ -24,6 +24,15 @@ import {
 import { useAuthStore } from "../store/authStore";
 import { motion } from "framer-motion";
 
+const safeNumber = (value: unknown, fallback = 0): number => {
+  const num = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(num) ? num : fallback;
+};
+
+const formatPercent = (value: unknown, digits = 1): string => {
+  return safeNumber(value, 0).toFixed(digits);
+};
+
 const CustomTooltip = ({ performanceData, children }) => {
   const [show, setShow] = useState(false);
 
@@ -46,11 +55,11 @@ const CustomTooltip = ({ performanceData, children }) => {
             </p>
             <p>
               🟩 <strong>Completion Rate:</strong>{" "}
-              {performanceData?.completionRate?.toFixed(1) ?? "0.0"}% / 100%
+              {formatPercent(performanceData?.completionRate)}% / 100%
             </p>
             <p>
               🟨 <strong>On-Time Delivery:</strong>{" "}
-              {performanceData?.onTimeRate?.toFixed(1) ?? "0.0"}% / 100%
+              {formatPercent(performanceData?.onTimeRate)}% / 100%
             </p>
             <p>
               🟪 <strong>Review Score:</strong>{" "}
@@ -58,9 +67,7 @@ const CustomTooltip = ({ performanceData, children }) => {
             </p>
             <p>
               🔵 <strong>HR Score:</strong>{" "}
-              {performanceData?.hrFeedbackScore !== undefined
-                ? Number(performanceData.hrFeedbackScore).toFixed(1)
-                : "0.0"}{" "}
+              {formatPercent(performanceData?.hrFeedbackScore)}{" "}
               / 100
             </p>
           </div>
@@ -143,13 +150,19 @@ export default function EmployeePerformancePage() {
 
         setGroupedEmployees(grouped);
 
-        const tasksSnap = await getDocs(collection(db, "tasks"));
-        const allTasks = tasksSnap.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        }));
+        const teamIds = grouped.map((team) => team.teamId);
+        const allTasks: any[] = [];
+        for (let i = 0; i < teamIds.length; i += 30) {
+          const chunk = teamIds.slice(i, i + 30);
+          const tasksSnap = await getDocs(
+            query(collection(db, "tasks"), where("teamId", "in", chunk))
+          );
+          tasksSnap.docs.forEach((d) => {
+            allTasks.push({ id: d.id, ...d.data() });
+          });
+        }
 
-        const taskCounts = {};
+        const taskCounts: Record<string, number> = {};
 
         grouped.forEach((team) => {
           const taskCount = allTasks.filter(
@@ -160,14 +173,7 @@ export default function EmployeePerformancePage() {
 
         setTeamTasks(taskCounts);
         setEmployees(allEmployees);
-
-        const taskSnap = await getDocs(collection(db, "tasks"));
-        const tasksData = taskSnap.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        }));
-
-        setTasks(tasksData);
+        setTasks(allTasks);
       } catch (error: any) {
         console.error("❌ Error loading data", error);
 
@@ -240,7 +246,8 @@ export default function EmployeePerformancePage() {
       }
     });
 
-    const completionRate = (perf.completed / perf.total) * 100 || 0;
+    const completionRate =
+      perf.total > 0 ? (perf.completed / perf.total) * 100 : 0;
     const onTimeRate =
       perf.completed > 0 ? (perf.onTime / perf.completed) * 100 : 0;
 
@@ -259,7 +266,7 @@ export default function EmployeePerformancePage() {
 
     const empReviews = empTasks
       .map((t) => t.reviewpoints)
-      .filter((p) => typeof p === "number");
+      .filter((p) => typeof p === "number" && Number.isFinite(p));
 
     const avgReviewScore =
       empReviews.length > 0
@@ -269,12 +276,23 @@ export default function EmployeePerformancePage() {
     const empProductivity = empTasks
       .map((task) => {
         const assignedAt = task.created_at?.toDate?.();
-        const dueAt = new Date(task.due_date);
+        const dueAt = task.due_date?.toDate?.() || new Date(task.due_date);
         const completedAt = task.progress_updated_at?.toDate?.();
 
-        if (!assignedAt || !dueAt || !completedAt) return null;
+        if (
+          !assignedAt ||
+          !dueAt ||
+          !completedAt ||
+          !Number.isFinite(assignedAt.getTime()) ||
+          !Number.isFinite(dueAt.getTime()) ||
+          !Number.isFinite(completedAt.getTime())
+        ) {
+          return null;
+        }
 
         const totalTime = dueAt.getTime() - assignedAt.getTime();
+        if (totalTime <= 0) return null;
+
         const timeLeft = dueAt.getTime() - completedAt.getTime();
         const timeOverdue = completedAt.getTime() - dueAt.getTime();
 
@@ -317,7 +335,7 @@ export default function EmployeePerformancePage() {
 
         if (hrDocSnap.exists()) {
           const data = hrDocSnap.data();
-          if (typeof data.score === "number") {
+          if (typeof data.score === "number" && Number.isFinite(data.score)) {
             hrFeedbackScore = data.score;
           }
         }
@@ -327,16 +345,17 @@ export default function EmployeePerformancePage() {
 
       const hrWeighted = hrFeedbackScore * 0.1;
 
+      const rawScore =
+        safeNumber(avgProductivityScore) * 0.2 +
+        safeNumber(completionRate) * 0.25 +
+        safeNumber(onTimeRate) * 0.25 +
+        safeNumber(avgReviewScore) * 0.2 +
+        safeNumber(hrWeighted);
+
       const totalPerformanceScore = Math.max(
-        (
-          avgProductivityScore * 0.2 +
-          completionRate * 0.25 +
-          onTimeRate * 0.25 +
-          avgReviewScore * 0.2 +
-          hrWeighted
-        ).toFixed(2),
-        0
-      );
+        0,
+        Number.isFinite(rawScore) ? rawScore : 0
+      ).toFixed(2);
 
       setPerformanceData({
         ...perf,
@@ -545,14 +564,14 @@ export default function EmployeePerformancePage() {
                   <SummaryCard
                     label="On-Time"
                     value={`${
-                      performanceData.onTime
-                    } (${performanceData.onTimeRate?.toFixed(1)}%)`}
+                      performanceData.onTime ?? 0
+                    } (${formatPercent(performanceData.onTimeRate)}%)`}
                     tooltip="Number and percentage of tasks completed before or on the due date."
                   />
                   <CustomTooltip performanceData={performanceData}>
                     <SummaryCard
                       label="Total Performance Score"
-                      value={`${performanceData.totalPerformanceScore}%`}
+                      value={`${performanceData.totalPerformanceScore ?? "0"}%`}
                     />
                   </CustomTooltip>
                 </div>
@@ -565,11 +584,16 @@ export default function EmployeePerformancePage() {
                   <div className="w-full bg-gray-200 dark:bg-gray-700 h-3 rounded-full">
                     <div
                       className="bg-cyan-500 dark:bg-cyan-600 h-3 rounded-full transition-all duration-500"
-                      style={{ width: `${performanceData.completionRate}%` }}
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.max(0, safeNumber(performanceData.completionRate))
+                        )}%`,
+                      }}
                     />
                   </div>
                   <p className="text-xs text-gray-700 dark:text-gray-400">
-                    {performanceData.completionRate?.toFixed(1)}%
+                    {formatPercent(performanceData.completionRate)}%
                   </p>
                 </div>
 

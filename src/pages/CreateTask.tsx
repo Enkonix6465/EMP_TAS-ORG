@@ -111,10 +111,32 @@ Description: ${description}
     }
   );
 
-  const { data: employees = [] } = useQuery("employees", async () => {
-    const snap = await getDocs(collection(db, "employees"));
-    return snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-  });
+  const { data: employees = [] } = useQuery(
+    ["employees", user?.uid, teams.length],
+    async () => {
+      if (!user?.uid || teams.length === 0) return [];
+      const memberIds = Array.from(
+        new Set(
+          teams.flatMap((t: any) =>
+            Array.isArray(t.members) ? t.members : []
+          )
+        )
+      );
+      if (memberIds.length === 0) return [];
+      const docs = await Promise.all(
+        memberIds.map(async (id) => {
+          try {
+            const snap = await getDoc(doc(db, "employees", id));
+            return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+          } catch {
+            return null;
+          }
+        })
+      );
+      return docs.filter(Boolean);
+    },
+    { enabled: !!user?.uid }
+  );
 
   const getEmployeeName = (id) =>
     employees.find((e) => e.id === id)?.name || id;
@@ -158,17 +180,28 @@ Description: ${description}
   }, [projects]);
   useEffect(() => {
     const fetchTickets = async () => {
+      if (projects.length === 0) {
+        setProjectTickets([]);
+        return;
+      }
       try {
-        const snap = await getDocs(collection(db, "raiseTickets"));
-        const data = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-        console.log("🔥 Tickets fetched:", data);
+        const projectIds = projects.map((p: any) => p.id);
+        const data: any[] = [];
+        for (let i = 0; i < projectIds.length; i += 30) {
+          const chunk = projectIds.slice(i, i + 30);
+          const snap = await getDocs(
+            query(collection(db, "raiseTickets"), where("projectId", "in", chunk))
+          );
+          snap.docs.forEach((d) => data.push({ id: d.id, ...d.data() }));
+        }
         setProjectTickets(data);
       } catch (err) {
         console.error("❌ Error fetching tickets:", err);
+        setProjectTickets([]);
       }
     };
     fetchTickets();
-  }, []);
+  }, [projects]);
 
   const getTaskForm = (projectId) => {
     return (

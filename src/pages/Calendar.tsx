@@ -20,6 +20,50 @@ import {
 import toast from "react-hot-toast";
 import { useAuthStore } from "../store/authStore";
 
+const parseTaskDate = (value: unknown): Date | null => {
+  if (value === null || value === undefined || value === "") return null;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+  if (typeof value === "object" && value !== null) {
+    const obj = value as { toDate?: () => Date; seconds?: number };
+    if (typeof obj.toDate === "function") {
+      try {
+        const converted = obj.toDate();
+        return converted instanceof Date && !Number.isNaN(converted.getTime())
+          ? converted
+          : null;
+      } catch {
+        return null;
+      }
+    }
+    if (typeof obj.seconds === "number" && Number.isFinite(obj.seconds)) {
+      const converted = new Date(obj.seconds * 1000);
+      return Number.isNaN(converted.getTime()) ? null : converted;
+    }
+  }
+  if (typeof value === "string") {
+    const dateOnlyMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dateOnlyMatch) {
+      const year = Number(dateOnlyMatch[1]);
+      const month = Number(dateOnlyMatch[2]);
+      const day = Number(dateOnlyMatch[3]);
+      const localDate = new Date(year, month - 1, day);
+      if (
+        Number.isNaN(localDate.getTime()) ||
+        localDate.getFullYear() !== year ||
+        localDate.getMonth() !== month - 1 ||
+        localDate.getDate() !== day
+      ) {
+        return null;
+      }
+      return localDate;
+    }
+  }
+  const parsed = new Date(value as string | number);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+};
+
 const Calendar = () => {
   const { user } = useAuthStore();
   const [currentDate, setCurrentDate] = useState(new Date());
@@ -46,18 +90,21 @@ const Calendar = () => {
     const tasksUnsub = onSnapshot(
       query(collection(db, "tasks"), where("assigned_to", "==", user.uid)),
       (snapshot) => {
-        const taskEvents = snapshot.docs.map((doc) => ({
-          id: doc.id,
-          title: doc.data().title,
-          date: new Date(doc.data().due_date || Date.now()),
-          type: "task",
-          status: doc.data().status || doc.data().progress_status,
-          priority: doc.data().priority,
-          project_id: doc.data().project_id,
-          assigned_to: doc.data().assigned_to,
-          description: doc.data().description,
-          ...doc.data(),
-        }));
+        const taskEvents = snapshot.docs.map((doc) => {
+          const data = doc.data();
+          return {
+            id: doc.id,
+            ...data,
+            title: data.title,
+            date: parseTaskDate(data.due_date),
+            type: "task",
+            status: data.status || data.progress_status,
+            priority: data.priority,
+            project_id: data.project_id,
+            assigned_to: data.assigned_to,
+            description: data.description,
+          };
+        });
         setEvents(taskEvents);
         setLoading(false);
       },
@@ -70,7 +117,7 @@ const Calendar = () => {
     );
 
     const projectsUnsub = onSnapshot(
-      collection(db, "projects"),
+      query(collection(db, "projects"), where("members", "array-contains", user.uid)),
       (snapshot) => {
         const projectsData = snapshot.docs.map((doc) => ({
           id: doc.id,
@@ -96,13 +143,13 @@ const Calendar = () => {
     if (viewMode === "day") {
       return [currentDate];
     } else if (viewMode === "week") {
-      const weekStart = startOfWeek(currentDate);
+      const weekStart = startOfWeek(currentDate, { weekStartsOn: 1 });
       return eachDayOfInterval({ start: weekStart, end: addDays(weekStart, 6) });
     } else {
       const monthStart = startOfMonth(currentDate);
       const monthEnd = endOfMonth(currentDate);
-      const calendarStart = startOfWeek(monthStart);
-      const calendarEnd = endOfWeek(monthEnd);
+      const calendarStart = startOfWeek(monthStart, { weekStartsOn: 1 });
+      const calendarEnd = endOfWeek(monthEnd, { weekStartsOn: 1 });
       return eachDayOfInterval({ start: calendarStart, end: calendarEnd });
     }
   };
@@ -111,9 +158,10 @@ const Calendar = () => {
 
   const getEventsForDate = (date: Date) => {
     return events.filter(event => {
+      if (!event.date) return false;
       const eventMatches = isSameDay(event.date, date);
       const projectMatches = selectedProject === "all" || event.project_id === selectedProject;
-      const searchMatches = !searchTerm || event.title.toLowerCase().includes(searchTerm.toLowerCase());
+      const searchMatches = !searchTerm || (event.title || "").toLowerCase().includes(searchTerm.toLowerCase());
       const statusMatches = statusFilter === "all" ||
         (statusFilter === "overdue" && new Date() > event.date && event.status !== "completed") ||
         (statusFilter !== "overdue" && event.status === statusFilter);
@@ -167,7 +215,7 @@ const Calendar = () => {
     if (viewMode === "day") {
       return format(currentDate, "EEEE, MMMM d, yyyy");
     } else if (viewMode === "week") {
-      const weekStart = startOfWeek(currentDate);
+      const weekStart = startOfWeek(currentDate, { weekStartsOn: 1 });
       const weekEnd = addDays(weekStart, 6);
       return `${format(weekStart, "MMM d")} - ${format(weekEnd, "MMM d, yyyy")}`;
     } else {

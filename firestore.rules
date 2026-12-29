@@ -1,0 +1,145 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isTeamLeader() {
+      return isSignedIn() && exists(/databases/$(database)/documents/teamLeaders/$(request.auth.uid));
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'super_admin'];
+    }
+
+    // User settings: owner read/write only
+    match /userSettings/{userId} {
+      allow read, write: if isOwner(userId);
+    }
+
+    // Users collection: users can read their own profile; cannot self-promote role/permissions
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if false;
+      allow update: if isOwner(userId) &&
+        request.resource.data.role == resource.data.role &&
+        request.resource.data.permissions == resource.data.permissions;
+      allow delete: if isAdmin();
+    }
+
+    // Team leaders marker docs: signed-in users can check their own membership only
+    match /teamLeaders/{leaderId} {
+      allow read: if isOwner(leaderId) || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // Employees directory: self, team leaders, or admins
+    match /employees/{employeeId} {
+      allow read: if isOwner(employeeId) || isTeamLeader() || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // Teams: members, creator, or admins can read; only team leaders (own team) or admins can write
+    match /teams/{teamId} {
+      allow read: if isSignedIn() && (
+        resource.data.created_by == request.auth.uid ||
+        resource.data.createdBy == request.auth.uid ||
+        request.auth.uid in resource.data.members ||
+        isAdmin()
+      );
+      allow create: if isTeamLeader() || isAdmin();
+      allow update, delete: if isSignedIn() && (
+        resource.data.created_by == request.auth.uid ||
+        resource.data.createdBy == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    // Tasks: assignee can read and update only permitted progress/status/comments fields;
+    // creator (team leader), owner of the task's team, or admin has read access
+    match /tasks/{taskId} {
+      allow read: if isSignedIn() && (
+        resource.data.assigned_to == request.auth.uid ||
+        resource.data.created_by == request.auth.uid ||
+        isAdmin() ||
+        (
+          resource.data.teamId != null &&
+          exists(/databases/$(database)/documents/teams/$(resource.data.teamId)) &&
+          get(/databases/$(database)/documents/teams/$(resource.data.teamId)).data.created_by == request.auth.uid
+        )
+      );
+      allow create: if isTeamLeader() || isAdmin();
+      allow update: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.created_by == request.auth.uid ||
+        (
+          resource.data.assigned_to == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status',
+            'progress_status',
+            'progress',
+            'progress_description',
+            'progress_link',
+            'progress_updated_at',
+            'comments'
+          ])
+        )
+      );
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.created_by == request.auth.uid);
+    }
+
+    // Projects: users can read projects they belong to (members array) or created, or admin
+    match /projects/{projectId} {
+      allow read: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.created_by == request.auth.uid ||
+        (resource.data.members != null && request.auth.uid in resource.data.members)
+      );
+      allow create, update, delete: if isAdmin() || isTeamLeader();
+    }
+
+    // Project docs: owner/member/team leader/admin only
+    match /projectDocs/{docId} {
+      allow read: if isSignedIn() && (
+        isAdmin() ||
+        isTeamLeader() ||
+        resource.data.created_by == request.auth.uid
+      );
+      allow create: if isSignedIn();
+      allow update, delete: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.created_by == request.auth.uid
+      );
+    }
+
+    // Raise tickets: team leaders/admins or creator
+    match /raiseTickets/{ticketId} {
+      allow read: if isSignedIn() && (
+        isAdmin() ||
+        isTeamLeader() ||
+        resource.data.created_by == request.auth.uid
+      );
+      allow create: if isSignedIn();
+      allow update, delete: if isAdmin() || (isSignedIn() && resource.data.created_by == request.auth.uid);
+    }
+
+    // HR feedback: employee can read their own, admin can manage
+    match /HR_feedback/{feedbackId} {
+      allow read: if isSignedIn() && (isAdmin() || isTeamLeader());
+      allow write: if isAdmin();
+    }
+
+    // Deny everything else by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

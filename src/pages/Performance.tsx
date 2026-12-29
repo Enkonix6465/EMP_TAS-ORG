@@ -105,12 +105,12 @@ export default function EmployeePerformancePage() {
           return;
         }
 
-        // Fetch employees
-        const empSnap = await getDocs(collection(db, "employees"));
-        const allEmployees = empSnap.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        }));
+        // Fetch only the current authenticated employee document
+        const empDocSnap = await getDoc(doc(db, "employees", user.uid));
+        const currentEmployee = empDocSnap.exists()
+          ? { id: empDocSnap.id, ...empDocSnap.data() }
+          : null;
+        const allEmployees = currentEmployee ? [currentEmployee] : [];
 
         // Fetch tasks assigned to current user
         const tasksQuery = query(

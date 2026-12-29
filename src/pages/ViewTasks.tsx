@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "react-query";
+import { sanitizeExternalUrl } from "../lib/utils";
 import {
   collection,
   updateDoc,
@@ -332,12 +333,12 @@ function ViewTasks() {
                           </div>
                         )}
 
-                        {task.progress_link && (
+                        {sanitizeExternalUrl(task.progress_link) && (
                           <div className="flex items-center gap-1">
                             <ExternalLink className="w-3 h-3 text-gray-400" />
-                            <a 
-                              href={task.progress_link} 
-                              target="_blank" 
+                            <a
+                              href={sanitizeExternalUrl(task.progress_link) || undefined}
+                              target="_blank"
                               rel="noopener noreferrer"
                               className="text-cyan-600 dark:text-cyan-400 hover:underline"
                             >

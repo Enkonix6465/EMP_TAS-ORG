@@ -32,9 +32,14 @@ function TeamManager() {
   }, []);
 
   const fetchData = async () => {
+    if (!user?.uid) return;
     try {
+      const teamsQuery = query(
+        collection(db, "teams"),
+        where("created_by", "==", user.uid)
+      );
       const [teamsSnapshot, employeesSnapshot] = await Promise.all([
-        getDocs(collection(db, "teams")),
+        getDocs(teamsQuery),
         getDocs(collection(db, "employees"))
       ]);
 

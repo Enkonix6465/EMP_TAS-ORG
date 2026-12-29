@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useAuthStore } from "../store/authStore";
 import { useTaskStore, useTaskActions, useTaskData } from "../store/taskStore";
+import { sanitizeExternalUrl } from "../lib/utils";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Search,
@@ -347,9 +348,9 @@ export default function Tasks() {
                           onChange={(e) => handleInputChange(task.id, "progress_link", e.target.value)}
                           className="w-full px-2 py-1 text-xs border border-gray-200 dark:border-gray-700 rounded bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-1 focus:ring-cyan-500"
                         />
-                      ) : task.progress_link ? (
+                      ) : sanitizeExternalUrl(task.progress_link) ? (
                         <a
-                          href={task.progress_link}
+                          href={sanitizeExternalUrl(task.progress_link) || undefined}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 text-xs text-cyan-600 dark:text-cyan-400 hover:underline"
@@ -606,10 +607,10 @@ export default function Tasks() {
                   <p className="text-xs text-gray-800 dark:text-gray-200 mt-1">{task.progress_description}</p>
                 </div>
               )}
-              {task.progress_link && (
+              {sanitizeExternalUrl(task.progress_link) && (
                 <div>
                   <a
-                    href={task.progress_link}
+                    href={sanitizeExternalUrl(task.progress_link) || undefined}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-xs text-cyan-600 dark:text-cyan-400 hover:underline"

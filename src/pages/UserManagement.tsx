@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { sanitizeExternalUrl } from "../lib/utils";
 import {
   collection,
   doc,
@@ -224,9 +225,9 @@ export default function ProjectTasksViewer() {
                           {task.progress_description || "-"}
                         </td>
                         <td className="px-4 py-3">
-                          {task.progress_link ? (
+                          {sanitizeExternalUrl(task.progress_link) ? (
                             <a
-                              href={task.progress_link}
+                              href={sanitizeExternalUrl(task.progress_link) || undefined}
                               className="text-xs text-cyan-600 hover:text-cyan-800 underline"
                               target="_blank"
                               rel="noopener noreferrer"
