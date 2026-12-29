@@ -2,8 +2,6 @@
 
 Employee and team-member web application for the **Task & Project Management (TAS)** platform. Supports task execution, progress reporting, calendar scheduling, project documentation, and internal ticket creation.
 
-> **Platform Context:** One of three internal frontend portals in the TAS platform (`CEO_TAS-ORG`, `EMP_TAS-ORG`, `ADMIN_TAS-ORG`), backed by shared Firebase Authentication and Cloud Firestore services.
-
 ---
 
 ## Architecture & Tech Stack
