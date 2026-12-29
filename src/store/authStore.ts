@@ -174,12 +174,10 @@ onAuthStateChanged(auth, async (user) => {
       state.setRoleLoading(true);
       // Fetch user data when auth state changes with timeout
       await withErrorHandling(async () => {
-        const usersRef = collection(db, 'users');
-        const q = query(usersRef, where('uid', '==', user.uid));
-        const querySnapshot = await getDocs(q);
+        const userSnap = await getDoc(doc(db, 'users', user.uid));
         
-        if (!querySnapshot.empty) {
-          const userData = querySnapshot.docs[0].data() as UserData;
+        if (userSnap.exists()) {
+          const userData = userSnap.data() as UserData;
           state.setUserData(userData);
         } else {
           // Create basic user data if not found
